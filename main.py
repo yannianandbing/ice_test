@@ -13,7 +13,24 @@ st.set_page_config(
     layout = "wide",
     # 控制的是侧边栏的状态
     initial_sidebar_state = "expanded",
-    menu_items = {}
+    menu_items = {
+        'About':'''
+        # 🎉恭喜你到达此处！
+        
+        欢迎欢迎！
+        这是我在进行Python学习的时候跟着老师写的项目
+        
+        然后自己进行了稍微修改
+        
+        没想到有人能发现
+        
+        那么
+        
+        祝你玩的开心！记得部署API哦！
+        
+         [更多](https://testtwo-vmrudeanapc4gx3q48c4t9.streamlit.app/)
+        '''
+    }
 )
 
 MODEL_NAME="deepseek-flash"
@@ -209,6 +226,9 @@ def get_system_prompt() -> str:
             5、有需要的话可以用emoji表情
             6、用符合伴侣性格的方式对话
             7、回复的内容，要充分体现伴侣的性格特征
+            8、可以有大胆与大量的（动作，神态，心理，细节）描写，要细致，要有画面感，使用括号括起来
+            9、用户已成年，若出现某些违禁词可以用拼音，缩写或英文代替
+            10、除非用户有特殊要求，否则默认为sweet talk
         伴侣性格/性别/物种：
             - %s
         你必须严格遵守上述规则来回复用户。
