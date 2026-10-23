@@ -24,10 +24,11 @@ https://www.python.org/downloads/
 进行python的下载与配置，本文档将不会进行描述
 安装 Python 时请务必勾选 Add Python to PATH，否则命令行可能找不到 python。）
 
-下载好zip安装包后进行解压操作
+4、下载好zip安装包后进行解压操作
 在解压后的文件夹地址栏输入 `cmd` 并回车，打开命令行窗口。
 然后输入以下命令回车（假设 `star.py` 就在当前文件夹）：
 python star.py
+
 如果不在当前文件夹，请使用完整路径并用双引号包裹，例如：
 python "D:\下载\AI伴侣\star.py"
 
