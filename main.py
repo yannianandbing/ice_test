@@ -26,7 +26,7 @@ st.set_page_config(
         
         那么
         
-        祝你玩的开心！记得部署API哦！
+        祝你玩的开心！别忘了在左侧填入你自己的 API Key 哦！
         
          [更多](https://testtwo-vmrudeanapc4gx3q48c4t9.streamlit.app/)
         '''
@@ -34,6 +34,44 @@ st.set_page_config(
 )
 
 MODEL_NAME="deepseek-flash"
+
+# ===== 新增：统一获取 API Key =====
+# 优先级：访客自己在页面填的 > 系统环境变量 > Windows 注册表中保存的环境变量
+def _read_key_from_registry() -> str:
+    """从 Windows 注册表读取 DEEPSEEK_API_KEY（仅本机有效，部署到 Linux 时会自动跳过）"""
+    try:
+        import winreg
+    except ImportError:
+        return ""
+    locations = [
+        (winreg.HKEY_CURRENT_USER, r"Environment"),  # 用户变量
+        (winreg.HKEY_LOCAL_MACHINE,
+         r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),  # 系统变量
+    ]
+    for root, path in locations:
+        try:
+            with winreg.OpenKey(root, path) as reg_key:
+                value, _ = winreg.QueryValueEx(reg_key, "DEEPSEEK_API_KEY")
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+        except OSError:
+            continue
+    return ""
+
+def get_api_key() -> str:
+    user_key = st.session_state.get("user_api_key", "").strip()
+    if user_key:
+        return user_key
+    env_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    return _read_key_from_registry()
+
+def get_client() -> OpenAI:
+    api_key = get_api_key()
+    if not api_key:
+        raise ValueError("还没有可用的 API Key")
+    return OpenAI(api_key=api_key, base_url="https://api.deepseek.com")
 
 # 新增常量（记忆管理相关）
 MAX_MESSAGES_BEFORE_SUMMARY = 140 # 消息数超过70触发摘要
@@ -213,6 +251,12 @@ def init_state() -> None:
     if "undo_pending" not in st.session_state:
         st.session_state.undo_pending = [] # 存储被撤销但尚未从 messages 删除的消息对
 
+    # 新增：API Key 相关状态（注意：这里只在内存里，不落盘）
+    if "user_api_key" not in st.session_state:
+        st.session_state.user_api_key = ""
+    if "key_test_result" not in st.session_state:
+        st.session_state.key_test_result = None
+
 # 系统提示词
 def get_system_prompt() -> str:
     system_prompt = """
@@ -246,10 +290,7 @@ def generate_summary(old_messages: list) -> str:
             lines.append(f"[{ts}] {role}: {msg['content']}")
         else:
             lines.append(f"{role}: {msg['content']}")
-    client = OpenAI(
-        api_key = os.environ.get("DEEPSEEK_API_KEY"),
-        base_url = "https://api.deepseek.com",
-    )
+    client = get_client()
     conversation_text = "\n".join(lines)
 
     prompt = f"""
@@ -269,10 +310,7 @@ def generate_summary(old_messages: list) -> str:
 # 新增函数：合并长期记忆
 def merge_to_long_term(summary_cache: list, old_long_term: dict) -> dict:
     """将缓存摘要与旧长期记忆合并，生成新的长期记忆（三字段）"""
-    client = OpenAI(
-        api_key=os.environ.get("DEEPSEEK_API_KEY"),
-        base_url="https://api.deepseek.com",
-    )
+    client = get_client()
     old_memory_text = f"""
 用户记忆：{old_long_term.get('user', '')}
 伴侣记忆：{old_long_term.get('partner', '')}
@@ -335,10 +373,7 @@ def enforce_memory_limits(memory: dict) -> dict:
         return memory
 
     # 需要压缩
-    client = OpenAI(
-        api_key=os.environ.get("DEEPSEEK_API_KEY"),
-        base_url="https://api.deepseek.com",
-    )
+    client = get_client()
     mem_text = f"""
 用户记忆：{memory.get('user', '')}
 伴侣记忆：{memory.get('partner', '')}
@@ -381,6 +416,12 @@ def enforce_memory_limits(memory: dict) -> dict:
 
 # 处理用户输入
 def handle_user_input(prompt: str) -> None:
+    # 新增：防止把 API Key 当消息发出去（会被写进本地聊天记录）
+    if prompt.strip().startswith("sk-") and len(prompt.strip()) >= 24:
+        st.warning("检测到你把 API Key 填到聊天框里了。这会被保存进聊天记录文件，请点「撤回按钮」删掉，"
+                   "并把 Key 填到左侧的「API 密钥」输入框。")
+        return
+
     # 清理待删除的消息（从AI上下文中真正删除）
     if st.session_state.undo_pending:
         # 由于 message 可经过了压缩，简单做法：直接删除所有出现在 undo_pending 中的消息对象
@@ -460,10 +501,7 @@ def handle_user_input(prompt: str) -> None:
     ]
 
     try:
-        client = OpenAI(
-            api_key=os.environ.get("DEEPSEEK_API_KEY"),
-            base_url="https://api.deepseek.com",
-        )
+        client = get_client()
         response = client.chat.completions.create(
             model=MODEL_NAME,
             messages=api_messages,
@@ -489,15 +527,23 @@ def handle_user_input(prompt: str) -> None:
         save_session()
 
     except Exception as e:
-        st.error(f"AI调用失败：{e}")
+        # 新增：把常见的 Key 问题翻译成人话，避免一长串报错
+        err = str(e)
+        if "还没有可用的 API Key" in err:
+            st.error("还没有填写 API Key，请先在左侧「API 密钥」输入框填入你自己的 Key。")
+        elif "401" in err or "invalid_api_key" in err or "Authentication" in err:
+            st.error("API Key 无效或已失效，请检查是否复制完整、是否被删除，然后重新填写。")
+        elif "402" in err or "Insufficient Balance" in err:
+            st.error("这个 API Key 的余额不足了，去 platform.deepseek.com 充值后再试。")
+        elif "429" in err:
+            st.error("请求太频繁被限流了，等几秒再发一次。")
+        else:
+            st.error(f"AI调用失败：{e}")
         st.session_state.messages.pop()
 
 def generate_hidden_message(scenario: str = "undo_five") -> tuple[str, str]:
     """让 AI 生成彩蛋标题和正文，根据 scenario 生成不同语气，返回 (title, body)"""
-    client = OpenAI(
-        api_key=os.environ.get("DEEPSEEK_API_KEY"),
-        base_url="https://api.deepseek.com",
-    )
+    client = get_client()
 
     if scenario == "all_deleted":
         prompt = (
@@ -594,6 +640,37 @@ def main():
         st.logo("resources/ice.jpg")
 
     with st.sidebar:
+        # ===== 新增：API 密钥输入 =====
+        st.subheader("🔑 API 密钥")
+        st.text_input(
+            "DeepSeek API Key",
+            type="password",
+            key="user_api_key",
+            placeholder="sk-...",
+            help="填写你自己的 DeepSeek Key（platform.deepseek.com 创建）。"
+                 "密钥只保存在本次会话的内存中，刷新页面即失效，不会写入任何文件。",
+        )
+
+        if st.session_state.user_api_key:
+            if st.button("测试连接", use_container_width=True):
+                try:
+                    get_client().models.list()
+                    st.session_state.key_test_result = ("success", "连通正常，可以开始聊天了")
+                except Exception as e:
+                    st.session_state.key_test_result = ("error", f"Key 用不了：{e}")
+            result = st.session_state.key_test_result
+            if result:
+                if result[0] == "success":
+                    st.success(result[1])
+                else:
+                    st.error(result[1])
+        elif get_api_key():
+            st.caption("✅ 已检测到本机环境变量中的 Key")
+        else:
+            st.warning("请先填入你的 DeepSeek API Key")
+
+        st.divider()
+
         # 会话信息
         st.subheader("AI控制面板")
 
@@ -716,7 +793,12 @@ def main():
         # else:
         #     st.chat_message("assistant").write(message["content"])
 
-    if prompt := st.chat_input("请输入您要问的问题"):
+    # 新增：没有 Key 时提示并禁用聊天输入
+    has_key = bool(get_api_key())
+    if not has_key:
+        st.info("👈 请先在左侧「API 密钥」中填入你自己的 DeepSeek Key，填好就能开始聊天了。")
+
+    if prompt := st.chat_input("请输入您要问的问题", disabled=not has_key):
         handle_user_input(prompt)
 
 if __name__ == '__main__':
